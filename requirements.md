@@ -1,6 +1,6 @@
 # Juice Agent Requirements
 
-Version: 0.11.1
+Version: 0.12.0
 Status: implementation requirements
 Codename: `juice-agent`
 Copyright (C) 2026 Pedro A. Ortega <pedro.ortega@gmail.com>
@@ -13,16 +13,24 @@ A requirement here must violate neither. Citations use the kernel's own labels: 
 section, *kernel D/P/G/U N* for a design decision, protocol clause, guarantee, or user story, and
 *ecosystem §N* for the standard.
 
+Revision 0.12.0 adds the heartbeat (§10): with `heartbeat_seconds` set, the daemon starts a job from
+the text of `heartbeat.md` at that interval, so the agent carries out standing duties unasked. The
+job runs through the same loop as every other, under the same budget, in a persona of its own; it
+begins from no task and names no action. The revision also follows the kernel in naming a kernel
+by its address, `0x` and 40 hex digits, where it was named by a public key: `GET /health` and the
+client record carry it as `blockchain_address`, and `identity.json` records it under that name (§11).
+A home bound under a public key belongs to a kernel that no longer exists and is refused.
+
 Revision 0.11.1 raises the default `default_budget` from `100` to `50000` base units (§11); an
 existing `config.json` keeps the value written in it.
 
 Revision 0.11.0 resynchronises with the kernel contract 0.18. A reply names every party and action
 as an object, `{address, principal, nickname?}` (API R3a): the address is what a person or the model
-reads and what the agent sends back; the principal, `user_id@kernel_key[/name]`, is stable under
+reads and what the agent sends back; the principal, `user_id@kernel_address[/name]`, is stable under
 renames and is what the agent stores and compares. Personas are keyed by the requester's and the
 creating action's principals, and the required caller is matched by the agent's own principal
 (§10); conversations kept under the earlier, address-named files are not continued. The agent's
-home is bound to the identity it was first served under, `(network fingerprint, kernel public key,
+home is bound to the identity it was first served under, `(network fingerprint, kernel address,
 principal id)`, recorded in `identity.json` and checked at every start, and the kernel is checked
 against its recorded key and network (ecosystem §5, §6, §7; §11).
 
@@ -93,7 +101,8 @@ the kernel's LLM actions, and acts by calling the kernel's other actions. Everyt
 any user can do — search the catalog, run actions, complete tasks addressed to it, and pay from its
 own balance.
 
-**Signal.** The agent is reactive: it starts a job only when the kernel signals it, and the
+**Signal.** The agent is reactive, but for its heartbeat (§10): it otherwise starts a job only
+when the kernel signals it, and the
 kernel's one signal to an account is a task addressed to it (kernel D6) by a requester the account's
 operator approved (kernel U52). A task is a single primitive
 read two ways — as a suspended computation (price parked, process open until the required caller's
@@ -105,7 +114,7 @@ than convenient because one primitive serves both readings.
 arguments already bound (`partial_args`), and the schema of those left open (`allowed_input`,
 the action's input schema minus the bound keys). Trace, process, and price are the funder's concern
 and play no part in the agent's decision. This is the agent's basic message and the only form in
-which work reaches it; every job begins from one. The agent's whole decision is what to supply for
+which work reaches it; every job but a one-shot or a heartbeat (§10) begins from one. The agent's whole decision is what to supply for
 the open arguments — often nothing, as with the `message` native, whose `sink` task is fully bound
 and completion merely acknowledges it: the reply then rides in the completion's arguments, which the
 sender can read.
@@ -337,8 +346,8 @@ agent never rates it. Gated by `rate_tasks`.
 
 ## 9. Identity and the agent file
 
-An agent has one human-authored file, `agent.md`: its persona, standing instructions and domain
-knowledge. It is legible (readable, greppable, diffable), is read at every job start, and is never
+An agent has two human-authored files. `agent.md` holds its persona, standing instructions and domain
+knowledge; `heartbeat.md` holds the prompt of its heartbeat's jobs (§10), read once at start. It is legible (readable, greppable, diffable), is read at every job start, and is never
 written by the agent, so it may be edited at any time and takes effect on the next job. It is the only
 state shared by all personas. The agent writes no cross-persona memory: what it learned in one
 conversation never reaches another (§10).
@@ -431,6 +440,16 @@ accepts or refuses it, and the job is never run again for it; a refused completi
 **One-shot.** `juice-agent task <login> "<prompt>"` runs one job in the persona `cli` and prints the
 outcome as JSON; successive one-shot runs continue that persona.
 
+**Heartbeat.** With `heartbeat_seconds` positive, the serving daemon starts one job at that
+interval, the first one interval after start. Like a one-shot job it begins from a prompt, not a
+task: the prompt is the trimmed text of `heartbeat.md`, the persona is `heartbeat`, and the budget
+is `default_budget`. Every beat continues that persona, so each sees the earlier ones. The job runs
+through the same executor as a task's job; its outcome is logged and recorded in the persona and
+delivered to no one. The heartbeat runs each job itself, so a beat due while one runs waits for it:
+beats never overlap and never accumulate. On drain the running beat finishes and no further one
+starts. `heartbeat.md` is read once, at start; with the interval set and the file missing or blank,
+the daemon does not start, naming the file. The one-shot command never beats.
+
 ## 11. Daemon lifecycle and configuration
 
 ### Identity and session (ecosystem §5, §6)
@@ -439,7 +458,7 @@ outcome as JSON; successive one-shot runs continue that persona.
    Both halves are local names (letters, digits, dot, dash, underscore; at most 64 characters; no
    leading dot), the juice CLI's rule. There is no default login and no environment fallback: a
    selector naming no login is an error, never a guess.
-2. The daemon holds no secret. It reads the kernel's endpoint and public key from
+2. The daemon holds no secret. It reads the kernel's endpoint and address from
    `$JUICE_HOME/client/config.json` by the login's kernel half, and its session (access token,
    refresh token, principal id) from `$JUICE_HOME/client/credentials/<login>.json`. A session is
    obtained with `juice auth login <login>`; the daemon never logs in with a password.
@@ -452,12 +471,12 @@ outcome as JSON; successive one-shot runs continue that persona.
    personas belong to the first. The daemon keeps its own session and reports that a restart is needed
    to serve the other account.
 4. At startup the daemon fails, naming the command to run, when the kernel is not recorded (`juice
-   kernel add <url>`), when `GET /health` reports another public key or network fingerprint than the
-   record's `public_key` and `world_fingerprint` (`juice kernel add <url>`; ecosystem §6), when the
+   kernel add <url>`), when `GET /health` reports no address, or another address or network fingerprint than the
+   record's `blockchain_address` and `world_fingerprint` (`juice kernel add <url>`; ecosystem §6), when the
    login holds no session or its refresh is refused (`juice auth login <login>`), or when `GET
    /v1/me` answers for another address or principal than the login and its credential record name,
    or names no principal (a kernel before contract 0.18).
-5. The home is bound to its identity, `(network fingerprint, kernel public key, principal id)`
+5. The home is bound to its identity, `(network fingerprint, kernel address, principal id)`
    (ecosystem §5): the first start that finds no `identity.json` in the home writes it, and every
    start, before recovery or any persona is opened, refuses an identity other than the recorded one,
    naming both. A login reused for another account, or a kernel record re-pointed to another kernel
@@ -470,6 +489,7 @@ outcome as JSON; successive one-shot runs continue that persona.
 $JUICE_HOME/agents/<login>/        one agent, e.g. agents/research@work/
 ├── agent.md                       human-authored persona and knowledge (§9); never written by the daemon
 ├── config.json                    written whole at first start (ecosystem §3); then the operator's
+├── heartbeat.md                   human-authored heartbeat prompt (§10), optional; never written by the daemon
 ├── identity.json                  the identity the home is bound to, written once (§11)
 ├── serve.lock                     held by the serving daemon under an exclusive flock; its pid
 └── personas/                      one append-only JSONL per persona (§7, §10)
@@ -547,11 +567,12 @@ by rename.
 | `poll_seconds`   | `5`                      | interval between task polls                                              |
 | `compact_bytes`  | `262144`                 | view byte budget triggering compaction (§7)                              |
 | `rate_tasks`     | `true`                   | run the post-job rating pass (§8)                                        |
+| `heartbeat_seconds` | `0`                   | interval between heartbeats (§10); `0` turns them off                    |
 
 `<kernel>` is the login's kernel half. These are the only two actions the harness depends on, so they
 are the only action addresses in configuration; every other capability is an ordinary action the
-model finds through the action lookup. The login, the home and the `agent.md` filename are not config
-keys. The loop's tuning — `MaxRepeats` 3 (§6), a working set of 24 candidates and 8 rows per lookup —
+model finds through the action lookup. The login, the home and the `agent.md` and `heartbeat.md` filenames are
+not config keys. The loop's tuning — `MaxRepeats` 3 (§6), a working set of 24 candidates and 8 rows per lookup —
 shapes the loop rather than the operator's policy and is fixed in code.
 
 ### Affordance contracts
@@ -740,10 +761,13 @@ job's explanation (made once, charged to `spent`, recorded before the outcome; s
 budget cannot pay; never made for an answered job); one run key across a dispatch's retries, a parked `timeout` returned without retry, the usage text's
 wrapping and width rule (the terminal-size query passed in, so no terminal is needed), the rating
 pass, and the §11 contract: login parsing and home resolution under `JUICE_HOME`, defaults with the
-affordances on the login's kernel and per-key overrides, rejection of unknown and retired keys, home
+affordances on the login's kernel and per-key overrides, `heartbeat_seconds` refused without a
+non-blank `heartbeat.md`, rejection of unknown and retired keys, home
 creation at mode 0700 with a blank `agent.md` and no config written, startup refusal of a
 missing session or a mismatched account, and the home's identity binding (written at first start,
-accepted again, refused for another principal or kernel key). `juice` is tested against `httptest` kernels and a temporary
+accepted again, refused for another principal or kernel address), and the heartbeat (a job per
+interval from `heartbeat.md` in the persona `heartbeat` under the default budget, never two at once,
+ending when stopped). `juice` is tested against `httptest` kernels and a temporary
 `JUICE_HOME` holding client records, with affordance addresses that are not the kernel's natives:
 session rotation on a `401` written back under the lock, adoption of a token another process
 rotated, refusal of another principal's session, a revoked refresh as no session, the kernel's
@@ -766,7 +790,9 @@ absent from usage; a first launch creates the home with a blank `agent.md` and
 the kernel's natives as the affordances, and the schema; it serves, never truncates on relaunch,
 and a partial `config.json` gets exactly `$schema`, `reason` and `action_lookup` written in, the
 operator's value kept), `config` (retired keys refused, naming the file; an affordance of the wrong shape refused, naming the key,
-the address and the field), `no_session` (the three
+the address and the field; `heartbeat_seconds` without `heartbeat.md` refused, naming the file),
+`heartbeat` (with a two-second interval, beats are answered jobs carrying `heartbeat.md`, all in
+the one persona `heartbeat`, the second loading the first; no task exists; SIGTERM drains), `no_session` (the three
 startup refusals), `recovery`, `drain`, `lock` (the lock holds the daemon's pid; a second `serve`
 is refused, naming the login, and leaves the pid alone; SIGTERM to that pid drains the daemon; the
 lock is free once it exits), `tasks` (a task addressed to the agent is completed, its reply

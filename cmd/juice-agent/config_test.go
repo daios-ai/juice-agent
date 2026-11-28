@@ -54,7 +54,7 @@ func TestFirstStartWritesEveryKey(t *testing.T) {
 	}
 	var file map[string]any
 	json.Unmarshal(raw, &file)
-	if len(file) != 9 || file["reason"] != "sys@work/llm/chat" || file["max_turns"] != 32.0 || file["rate_tasks"] != true {
+	if len(file) != 10 || file["reason"] != "sys@work/llm/chat" || file["max_turns"] != 32.0 || file["rate_tasks"] != true {
 		t.Fatalf("config.json = %v; want every key", file)
 	}
 }
@@ -139,6 +139,29 @@ func TestAPartialFileGetsOnlyTheCreatedKeys(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != `{"$schema": "s", "reason": "b@k/r", "action_lookup": "b@k/l"}` {
 		t.Fatalf("a complete file was rewritten: %s", got)
+	}
+}
+
+// The heartbeat is off by default. Turned on, it needs heartbeat.md, read and
+// trimmed at start; a missing or blank file stops the start, naming the file.
+func TestHeartbeatNeedsItsFile(t *testing.T) {
+	root := setJuiceHome(t)
+	if cfg, err := ResolveConfig("a@k"); err != nil || cfg.HeartbeatSeconds != 0 || cfg.Heartbeat != "" {
+		t.Fatalf("default: %+v, %v; want the heartbeat off", cfg, err)
+	}
+	writeAgentConfig(t, root, "a@k", `{"heartbeat_seconds": 60}`)
+	beat := filepath.Join(root, "agents", "a@k", "heartbeat.md")
+	for _, body := range []string{"", " \n"} {
+		if body != "" {
+			os.WriteFile(beat, []byte(body), 0o600)
+		}
+		if _, err := ResolveConfig("a@k"); err == nil || !strings.Contains(err.Error(), beat) {
+			t.Fatalf("heartbeat.md %q: err = %v, want a refusal naming the file", body, err)
+		}
+	}
+	os.WriteFile(beat, []byte("\nCheck the inbox.\n"), 0o600)
+	if cfg, err := ResolveConfig("a@k"); err != nil || cfg.HeartbeatSeconds != 60 || cfg.Heartbeat != "Check the inbox." {
+		t.Fatalf("cfg = %+v, %v", cfg, err)
 	}
 }
 

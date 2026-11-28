@@ -57,11 +57,13 @@ wait_line() {
 # ---------------------------------------------------------------------------
 # kernel and accounts
 # ---------------------------------------------------------------------------
-# start_kernel dir — boot a kernel serving the play world under dir and log sys
-# in. Sets KDIR and DB; k/kj then run the juice CLI as sys.
+# start_kernel dir — boot a kernel serving the play world under dir, log sys in
+# and fund it: the flows send their messages as sys, and the message native has a
+# price (kernel D17). Sets KDIR and DB; k/kj then run the juice CLI as sys.
 start_kernel() {
     KDIR="$1"; DB=$(kdb "$KDIR")
     make_admin "$DB" "$KDIR/sys" fee_bps=0
+    deposit "$DB" "$KDIR/sys" sys 100000000
 }
 k()  { j  "$DB" "$KDIR/sys" "$@"; }
 kj() { jj "$DB" "$KDIR/sys" "$@"; }
@@ -102,7 +104,7 @@ start_agentd() {
     PERSONAS="$home/personas"
     mkdir -p "$home"
     cat > "$home/config.json" <<CFG
-{ "default_budget": 100, "max_turns": 12, "concurrency": 2, "poll_seconds": 1, "rate_tasks": true
+{ "max_turns": 12, "concurrency": 2, "poll_seconds": 1, "rate_tasks": true
   ${extra:+, $extra} }
 CFG
     JUICE_HOME="$(client_home agent)" "$AGENTD" serve "$(login agent)" >"$dir/agentd.log" 2>&1 &
@@ -155,7 +157,10 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
 PYEOF
     track_pid $!
     _await_http "$port" POST
-    publish "$DB" "$KDIR/$1" "$2" --kind http --source "http://127.0.0.1:$port/" --price "$(units 0)" \
+    # The task parks its target's price from the call that creates it, so the
+    # action sells for what the sink costs.
+    local sink; sink=$(kj action show "sys@$(kname "$DB")/sink" | jfield price)
+    publish "$DB" "$KDIR/$1" "$2" --kind http --source "http://127.0.0.1:$port/" --price "$(units "$sink")" \
         --description "relays a post to the agent" >/dev/null
 }
 

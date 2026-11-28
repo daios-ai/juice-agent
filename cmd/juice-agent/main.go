@@ -237,15 +237,47 @@ func runServe(args []string) error {
 	in := NewIntake(cl, exec.Execute, cfg.Principal, cfg.DefaultBudget, cfg.Concurrency,
 		time.Duration(cfg.PollSeconds)*time.Second, log.event)
 	in.Start(runCtx)
+	stop, beats := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(beats)
+		if cfg.HeartbeatSeconds > 0 {
+			heartbeat(runCtx, exec.Execute, cfg, time.Duration(cfg.HeartbeatSeconds)*time.Second, stop)
+		}
+	}()
 	log.event("serving", map[string]any{"concurrency": cfg.Concurrency, "poll_seconds": cfg.PollSeconds})
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	log.event("draining", nil)
+	close(stop)
 	in.Shutdown()
+	<-beats
 	log.event("stopped", nil)
 	return nil
+}
+
+// promptJob is a job that begins from a prompt rather than a task: the one-shot
+// command's, and each heartbeat's.
+func promptJob(persona, prompt string, budget int) agent.Job {
+	return agent.Job{ID: persona + "-" + time.Now().Format("20060102-150405"), Persona: persona, Budget: budget,
+		Messages: []agent.Message{{Role: agent.RoleUser, Content: prompt}}}
+}
+
+// heartbeat runs one job from heartbeat.md every interval, in the persona
+// "heartbeat", until stop closes. It runs each job itself, so a beat due while
+// one is running waits for it: beats never overlap and never pile up.
+func heartbeat(ctx context.Context, run func(context.Context, agent.Job) (agent.Outcome, error), cfg Config, every time.Duration, stop <-chan struct{}) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			run(ctx, promptJob("heartbeat", cfg.Heartbeat, cfg.DefaultBudget))
+		}
+	}
 }
 
 // holdHome takes the agent home's lock, serve.lock, for as long as this process
@@ -286,13 +318,7 @@ func runTask(args []string) error {
 	if err != nil {
 		return err
 	}
-	job := agent.Job{
-		ID:       "cli-" + time.Now().Format("20060102-150405"),
-		Persona:  "cli",
-		Budget:   cfg.DefaultBudget,
-		Messages: []agent.Message{{Role: agent.RoleUser, Content: prompt}},
-	}
-	out, err := exec.Execute(ctx, job)
+	out, err := exec.Execute(ctx, promptJob("cli", prompt, cfg.DefaultBudget))
 	if err != nil {
 		return err
 	}

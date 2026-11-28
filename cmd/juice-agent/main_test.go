@@ -11,10 +11,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/daios-ai/juice-agent/agent"
 	"github.com/daios-ai/juice-agent/juice"
 )
 
@@ -64,13 +67,13 @@ var nativeReads = map[string]string{
 		"output_schema":{"type":"object","properties":{"iso":{"type":"string","description":"RFC 3339"}},"additionalProperties":false}}`,
 }
 
-// kernelServing answers GET /health as kernel key on network NET, GET /v1/me as
+// kernelServing answers GET /health as the kernel at address key on network NET, GET /v1/me as
 // address/id and the natives' action reads, accepting only token tok-1.
 func kernelServing(t *testing.T, address, id, key string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
-			json.NewEncoder(w).Encode(map[string]any{"public_key": key, "network_fingerprint": "NET"})
+			json.NewEncoder(w).Encode(map[string]any{"blockchain_address": key, "network_fingerprint": "NET"})
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer tok-1" {
@@ -94,11 +97,11 @@ func kernelServing(t *testing.T, address, id, key string) string {
 }
 
 // writeLogin writes the juice CLI's records for agent@k under root: kernel k
-// recorded with key on network NET, and the login's session for principal.
+// recorded at address key on network NET, and the login's session for principal.
 func writeLogin(t *testing.T, root, endpoint, principal, key string) {
 	t.Helper()
 	os.MkdirAll(filepath.Join(root, "client", "credentials"), 0o700)
-	cfg, _ := json.Marshal(map[string]any{"kernels": map[string]any{"k": map[string]any{"endpoint": endpoint, "public_key": key, "world_fingerprint": "NET"}}})
+	cfg, _ := json.Marshal(map[string]any{"kernels": map[string]any{"k": map[string]any{"endpoint": endpoint, "blockchain_address": key, "world_fingerprint": "NET"}}})
 	os.WriteFile(filepath.Join(root, "client", "config.json"), cfg, 0o600)
 	cred, _ := json.Marshal(map[string]any{"token": "tok-1", "principal_id": principal})
 	os.WriteFile(filepath.Join(root, "client", "credentials", "agent@k.json"), cred, 0o600)
@@ -158,7 +161,7 @@ func TestSetupBindsTheHomeToItsIdentity(t *testing.T) {
 	path := filepath.Join(root, "agents", "agent@k", "identity.json")
 	var id juice.Identity
 	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &id) != nil ||
-		id != (juice.Identity{Network: "NET", PublicKey: "KEY", Principal: "u1"}) {
+		id != (juice.Identity{Network: "NET", Address: "KEY", Principal: "u1"}) {
 		t.Fatalf("identity.json = %+v, %v", id, err)
 	}
 	if _, _, _, err := setup(context.Background(), newLogger(), "agent@k"); err != nil {
@@ -276,4 +279,45 @@ func TestHoldHomeWritesThePID(t *testing.T) {
 		t.Fatalf("the lock is still held after release: %v", err)
 	}
 	again()
+}
+
+// The heartbeat runs one job from heartbeat.md per interval, each in the persona
+// "heartbeat" under the default budget, never two at once, until stopped.
+func TestHeartbeatRunsAJobPerInterval(t *testing.T) {
+	var mu sync.Mutex
+	var jobs []agent.Job
+	running, overlap := false, false
+	stop, done := make(chan struct{}), make(chan struct{})
+	run := func(_ context.Context, j agent.Job) (agent.Outcome, error) {
+		mu.Lock()
+		overlap, running = overlap || running, true
+		jobs = append(jobs, j)
+		n := len(jobs)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond) // longer than the interval: the next beat waits
+		mu.Lock()
+		running = false
+		mu.Unlock()
+		if n == 2 {
+			close(stop)
+		}
+		return agent.Outcome{}, nil
+	}
+	go func() {
+		heartbeat(context.Background(), run, Config{Heartbeat: "Check the inbox.", DefaultBudget: 7}, time.Millisecond, stop)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the heartbeat did not stop")
+	}
+	if len(jobs) < 2 || overlap {
+		t.Fatalf("%d beats, overlap=%v; want at least two, one at a time", len(jobs), overlap)
+	}
+	j := jobs[0]
+	if j.Persona != "heartbeat" || j.Budget != 7 || !strings.HasPrefix(j.ID, "heartbeat-") ||
+		len(j.Messages) != 1 || j.Messages[0].Role != agent.RoleUser || j.Messages[0].Content != "Check the inbox." {
+		t.Fatalf("job = %+v", j)
+	}
 }

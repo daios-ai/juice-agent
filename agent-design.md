@@ -4,7 +4,7 @@ Version: 0.1.2
 Status: design document
 Codename: `juice-agent`
 
-This document is aligned with `requirements.md` 0.11.1: all work arrives as kernel tasks, each task
+This document is aligned with `requirements.md` 0.12.0: all work arrives as kernel tasks, each task
 joins a persona keyed from the task alone (§6), the harness depends on two configured actions
 (reasoning and action lookup), and the channel layer, the maker and the learned memory file are gone.
 
@@ -323,9 +323,11 @@ definition — no platform registration, no artifact.
 
 ## 5c. Identity and the agent file
 
-An agent has one human-authored file, `agent.md`: persona, standing instructions and domain
-knowledge (pi's `AGENTS.md`). It is legible, read at every job start, never written by the agent, and
-the only state shared by all personas. The agent home is `$JUICE_HOME/agents/<login>/`, holding
+An agent has one human-authored file of instructions, `agent.md`: persona, standing instructions
+and domain knowledge (pi's `AGENTS.md`). It is legible, read at every job start, never written by the agent, and
+the only state shared by all personas. An optional second file, `heartbeat.md`, holds the prompt of
+the heartbeat's jobs: at a configured interval the daemon starts a job from it, as the one-shot
+command starts one from its argument, so the agent carries out standing duties unasked. The agent home is `$JUICE_HOME/agents/<login>/`, holding
 `agent.md`, `config.json`, `personas/` and `serve.lock`, so a differently-behaved agent is a login and
 a directory, not new code.
 

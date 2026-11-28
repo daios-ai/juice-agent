@@ -30,7 +30,7 @@ matches the release's published checksum, installs it in `$JUICE_HOME/bin`, defa
 and adds the directory to your `PATH` in your shell profile. Options go after `sh -s --`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/daios-ai/juice-agent/main/install.sh | sh -s -- v0.11.1
+curl -fsSL https://raw.githubusercontent.com/daios-ai/juice-agent/main/install.sh | sh -s -- v0.12.0
 curl -fsSL https://raw.githubusercontent.com/daios-ai/juice-agent/main/install.sh | sh -s -- --no-modify-path
 ```
 
@@ -114,6 +114,7 @@ Each agent has a directory named after its login under `$JUICE_HOME/agents/`:
 ~/.juice/agents/agent@work/
 ├── agent.md       # your instructions and background knowledge
 ├── config.json    # configuration, written at first launch
+├── heartbeat.md   # optional: the duties of the heartbeat (see Heartbeat)
 ├── identity.json  # the account and kernel this directory belongs to, written at first launch
 └── personas/      # conversation histories
 ```
@@ -123,7 +124,7 @@ On first launch, the daemon creates the directory, a blank `agent.md`, `personas
 describe the agent's role, instructions, and relevant background. Changes take effect at the next
 job.
 
-`identity.json` records the account, the kernel's public key and the network the directory was first
+`identity.json` records the account, the kernel's address and the network the directory was first
 used with. The daemon refuses to start when the login now names another account (for example after
 the handle was renamed and taken by someone else) or the kernel record points to another kernel or
 network, so one account's conversations never reach another. Do not edit it; to start over for a new
@@ -146,7 +147,8 @@ and invalid JSON prevent startup, and the error names the key. The file written 
   "concurrency": 4,
   "poll_seconds": 5,
   "compact_bytes": 262144,
-  "rate_tasks": true
+  "rate_tasks": true,
+  "heartbeat_seconds": 0
 }
 ```
 
@@ -160,6 +162,7 @@ and invalid JSON prevent startup, and the error names the key. The file written 
 | `poll_seconds` | Interval between checks for waiting tasks. |
 | `compact_bytes` | Conversation size in bytes that triggers summarisation of older turns. |
 | `rate_tasks` | Whether to rate tool calls after each job. |
+| `heartbeat_seconds` | Interval between heartbeats; `0` turns them off. |
 
 `reason` and `action_lookup` have no default: the first launch writes the kernel's own actions for
 the account's kernel, and if the file lacks either key, or `$schema`, the daemon adds it at startup,
@@ -188,6 +191,24 @@ Compare an action's schemas with `juice action show <action>`. The full contract
 from the next job, with no restart; a job whose action no longer fits fails with reason
 `affordance: …`.
 `JUICE_HOME` is the daemon's only environment setting; its default is `~/.juice`.
+
+### Heartbeat
+
+The heartbeat makes the agent act without being asked. Write its standing duties in
+`heartbeat.md`, for example `Check the inbox and answer anything urgent.`, set
+`heartbeat_seconds` (for example `1800` for every 30 minutes) and restart the daemon. At each
+interval the daemon starts a job with the file's text as its prompt. The job works like any other:
+the agent finds and runs the actions it needs and pays for them from the job's budget. All beats
+share one conversation, `personas/heartbeat.jsonl`, so each sees what the earlier ones did.
+
+- The first beat comes one interval after start.
+- Beats never overlap: one that is due while another runs waits for it.
+- Each beat is one job, so the heartbeat spends at most one `default_budget` per interval.
+- Edits to `heartbeat.md` apply at the next restart. With `heartbeat_seconds` set and the file
+  missing or empty, the daemon does not start, naming the file.
+- No one receives a beat's reply. The log's `task_end` event for a job named `heartbeat-…` gives its
+  status and spend, the conversation file holds the reply, and `juice tx list --as <login>` shows
+  the calls it made.
 
 ### Spending and ratings
 
@@ -320,6 +341,17 @@ Logs include job, persona, action, and transaction identifiers where applicable.
 event reports how much earlier history a job loaded. Conversation files under `personas/` retain
 the local record; `juice tx list --as <login>` shows the kernel's record of calls, charges, and ratings.
 
+## Upgrading from 0.11.1
+
+The heartbeat is new and off by default; existing agents behave as before. Starting the daemon
+adds nothing to `config.json`: add `heartbeat_seconds` yourself to turn it on.
+
+This version follows the kernel in identifying a kernel by its address (`0x…`) instead of a public
+key, and needs a kernel that does. Such a kernel is a new kernel with new accounts: run `juice
+kernel add <url>` and `juice auth login <login>` again, and move an agent directory made for the
+earlier kernel aside, since the daemon refuses to continue it. The kernel's built-in actions now
+have prices (searching for actions, for example), which each job pays from its budget.
+
 ## Upgrading from 0.11.0
 
 The default `default_budget` is now `50000` base units. An existing agent keeps the value written in
@@ -387,7 +419,7 @@ Pushing a `v*` tag runs the release workflow, which builds the four platform arc
 `checksums.txt` and publishes them as the GitHub Release the installer downloads:
 
 ```sh
-git tag -a v0.11.1 -m v0.11.1 && git push origin v0.11.1
+git tag -a v0.12.0 -m v0.12.0 && git push origin v0.12.0
 ```
 
 ### Versions

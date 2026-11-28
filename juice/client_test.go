@@ -40,7 +40,7 @@ func newFakeKernel() *fakeKernel {
 	return &fakeKernel{token: "tok-1", refreshTok: "ref-1",
 		runResults: map[string]map[string]any{}, runErrs: map[string]map[string]any{},
 		actions: map[string]map[string]any{}, rated: map[string]any{}, completed: map[string]any{},
-		health: map[string]any{"public_key": "KEY", "network_fingerprint": "NET"}, meID: "u1"}
+		health: map[string]any{"blockchain_address": "KEY", "network_fingerprint": "NET"}, meID: "u1"}
 }
 
 // name renders a party or an action as a reply names it (API R3a).
@@ -149,7 +149,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // writeRecords writes the juice CLI's client records for login agent@k under a
-// temp $JUICE_HOME: the kernel's endpoint and key, and the login's credentials.
+// temp $JUICE_HOME: the kernel's endpoint and address, and the login's credentials.
 func writeRecords(t *testing.T, endpoint string, cred map[string]any) string {
 	t.Helper()
 	home := t.TempDir()
@@ -157,7 +157,7 @@ func writeRecords(t *testing.T, endpoint string, cred map[string]any) string {
 		t.Fatal(err)
 	}
 	cfg := map[string]any{"current": "", "kernels": map[string]any{
-		"k": map[string]any{"endpoint": endpoint, "public_key": "KEY", "world_fingerprint": "NET"}}}
+		"k": map[string]any{"endpoint": endpoint, "blockchain_address": "KEY", "world_fingerprint": "NET"}}}
 	b, _ := json.Marshal(cfg)
 	os.WriteFile(filepath.Join(home, "client", "config.json"), b, 0o600)
 	if cred != nil {
@@ -615,27 +615,34 @@ func TestMeReadsIdentity(t *testing.T) {
 }
 
 // Verify establishes the identity the agent's state is keyed by: the kernel's
-// recorded key and network, as /health reports them, and the login's account.
+// recorded address and network, as /health reports them, and the login's account.
 func TestVerifyEstablishesIdentity(t *testing.T) {
 	f := newFakeKernel()
 	c := startFake(t, f)
 	ctx := context.Background()
 	id, self, err := c.Verify(ctx)
-	if err != nil || id != (Identity{Network: "NET", PublicKey: "KEY", Principal: "u1"}) || self.Address.Principal != "u1@KEY" {
+	if err != nil || id != (Identity{Network: "NET", Address: "KEY", Principal: "u1"}) || self.Address.Principal != "u1@KEY" {
 		t.Fatalf("verify = %+v, %+v, %v", id, self, err)
 	}
-	// Another kernel at the recorded address, or the same key on another network.
+	// Another kernel at the recorded endpoint, or the same kernel on another network.
 	for _, h := range []map[string]any{
-		{"public_key": "OTHER", "network_fingerprint": "NET"},
-		{"public_key": "KEY", "network_fingerprint": "OTHERNET"},
+		{"blockchain_address": "OTHER", "network_fingerprint": "NET"},
+		{"blockchain_address": "KEY", "network_fingerprint": "OTHERNET"},
 	} {
 		f.health = h
 		if _, _, err := c.Verify(ctx); err == nil || !strings.Contains(err.Error(), "juice kernel add") {
 			t.Fatalf("health %v: err = %v", h, err)
 		}
 	}
+	// A kernel and a record that both name the kernel by a key, as before the
+	// kernel was named by its address, agree on no address: that is no match.
+	f.health, c.address = map[string]any{"public_key": "KEY", "network_fingerprint": "NET"}, ""
+	if _, _, err := c.Verify(ctx); err == nil || !strings.Contains(err.Error(), "juice kernel add") {
+		t.Fatalf("no address: err = %v", err)
+	}
+	c.address = "KEY"
 	// The session answering for another account than the one the credential records.
-	f.health, f.meID = map[string]any{"public_key": "KEY", "network_fingerprint": "NET"}, "u2"
+	f.health, f.meID = map[string]any{"blockchain_address": "KEY", "network_fingerprint": "NET"}, "u2"
 	if _, _, err := c.Verify(ctx); err == nil || !strings.Contains(err.Error(), "juice auth login agent@k") {
 		t.Fatalf("other account: err = %v", err)
 	}

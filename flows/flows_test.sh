@@ -82,7 +82,7 @@ flow_init() {
     [ -z "$retired" ] && ok init.no_retired_files || fail init.no_retired_files "the daemon created:$retired"
     # First start writes every key, $schema first, the affordances the login's kernel's natives.
     local keys; keys=$(python3 -c "import sys,json; print(' '.join(json.load(open(sys.argv[1]))))" "$home/config.json" 2>/dev/null)
-    assert_eq init.config_written '$schema reason action_lookup default_budget max_turns concurrency poll_seconds compact_bytes rate_tasks' "$keys"
+    assert_eq init.config_written '$schema reason action_lookup default_budget max_turns concurrency poll_seconds compact_bytes rate_tasks heartbeat_seconds' "$keys"
     assert_eq init.config_reason "sys@$(kname "$DB")/llm/chat" "$(jfield reason < "$home/config.json")"
     [ -f "$(client_home agent)/schemas/juice-agent.schema.json" ] && ok init.schema_written || fail init.schema_written "no schema"
     # With the file first start wrote, the daemon takes tasks.
@@ -129,6 +129,42 @@ flow_config() {
     out=$(JUICE_HOME="$(client_home agent)" "$AGENTD" serve "$(login agent)" 2>&1); rc=$?
     assert_ne config.refuses_wrong_action_lookup 0 "$rc"
     assert_contains config.names_action_lookup "action_lookup = sys@$(kname "$DB")/llm/chat: input: requires messages, which the agent does not send" "$out"
+
+    # A heartbeat without its file stops the daemon, naming the file.
+    echo '{ "heartbeat_seconds": 5 }' > "$home/config.json"
+    out=$(JUICE_HOME="$(client_home agent)" "$AGENTD" serve "$(login agent)" 2>&1); rc=$?
+    assert_ne config.refuses_heartbeat_without_file 0 "$rc"
+    assert_contains config.names_heartbeat_file "$home/heartbeat.md is missing or empty" "$out"
+}
+
+flow_heartbeat() {
+    echo "=== FLOW heartbeat (a job from heartbeat.md every interval, in one persona, with no task) ==="
+    local dir; dir=$(new_dir)
+    start_kernel "$dir"; create_agent
+    replying_reason agent 0
+    mkdir -p "$(agent_home)"; echo "Check the inbox." > "$(agent_home)/heartbeat.md"
+    start_agentd "$dir" "\"reason\": \"$REASON\", \"heartbeat_seconds\": 2" || { fail heartbeat.agentd "no daemon"; return; }
+
+    local ends="" deadline=$(( $(date +%s) + 30 ))
+    while [ "$(echo "$ends" | wc -w)" -lt 2 ] && [ "$(date +%s)" -lt "$deadline" ]; do
+        ends=$(grep '"event":"task_end"' "$dir/agentd.log" | python3 -c '
+import sys,json
+print(" ".join(e["status"] for e in map(json.loads, sys.stdin) if e["job"].startswith("heartbeat-")))')
+        sleep 0.5
+    done
+    assert_match heartbeat.beats_answered '^answered answered' "$ends"
+    assert_contains heartbeat.carries_file "Check the inbox." "$(cat "$PERSONAS/heartbeat.jsonl" 2>/dev/null)"
+    assert_eq heartbeat.one_persona "heartbeat.jsonl" "$(ls "$PERSONAS")"
+    local loads; loads=$(grep '"event":"persona_opened"' "$dir/agentd.log" | python3 -c '
+import sys,json
+print(" ".join(str(json.loads(l)["loaded"]) for l in sys.stdin))')
+    local l1 l2; read -r l1 l2 _ <<<"$loads"
+    assert_eq heartbeat.first_loads_nothing 0 "$l1"
+    [ "${l2:-0}" -gt 0 ] && ok heartbeat.remembers || fail heartbeat.remembers "the second beat loaded nothing"
+    assert_eq heartbeat.no_task "[]" "$(kj task list --all)"
+
+    kill -TERM "$AGENTD_PID"; wait "$AGENTD_PID" 2>/dev/null
+    assert_eq heartbeat.drains 0 "$?"
 }
 
 flow_no_session() {
@@ -221,7 +257,7 @@ flow_budget() {
     # alice's reasoning action answers every turn with the reply, at 7 base units.
     replying_reason alice 7; local reason="$REASON"
     assert_nonempty budget.reason "$reason"
-    start_agentd "$dir" "\"reason\": \"$reason\"" || { fail budget.agentd "no daemon"; return; }
+    start_agentd "$dir" "\"reason\": \"$reason\", \"default_budget\": 100" || { fail budget.agentd "no daemon"; return; }
     local before after tid spent
     before=$(jj "$DB" "$KDIR/agent" user me | jfield available)
 
@@ -498,7 +534,7 @@ flow_answer() {
     assert_match answer.iso_answer '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}' "$(reply_of "$tid")"
     local spent; spent=$(grep '"event":"task_end"' "$dir/agentd.log" | tail -1 | jfield spent)
     # Budget invariant: whatever the model chose, spend never exceeds the budget.
-    assert_le answer.within_budget "$spent" 100
+    assert_le answer.within_budget "$spent" 50000
     # spent is what the kernel charged: the agent's balance fell by exactly that.
     assert_eq answer.spent_is_charged "$spent" "$(( before - after ))"
 }
@@ -594,7 +630,7 @@ flow_thread_conversation() {
 
 # Mechanism flows (deterministic assertions) run first; LLM flows (real Ollama) follow.
 ALL=(flow_bootstrap flow_init flow_config flow_no_session flow_recovery flow_drain flow_lock flow_tasks flow_budget flow_explain flow_approval
-     flow_personas flow_threads flow_named flow_session_identity flow_usage
+     flow_heartbeat flow_personas flow_threads flow_named flow_session_identity flow_usage
      flow_answer flow_explanation flow_agent_md flow_rating flow_conversation flow_thread_conversation)
 
 if [ "$#" -gt 0 ]; then

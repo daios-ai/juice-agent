@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"github.com/daios-ai/juice-agent/juice"
 )
@@ -22,21 +23,23 @@ import (
 // the daemon checks at startup (juice/contract.go). No other action is named in
 // configuration or code.
 type Config struct {
-	Schema        string `json:"$schema" doc:"The JSON Schema describing this file, for editors."`
-	Reason        string `json:"reason" default:"-" doc:"Reasoning action: any action meeting the reason contract. First start writes the login's kernel's llm/chat."`
-	ActionLookup  string `json:"action_lookup" default:"-" doc:"Action the agent uses to find tools: any action meeting the lookup contract. First start writes the login's kernel's lookup."`
-	DefaultBudget int    `json:"default_budget" doc:"Spending budget per job, in base units, model calls included."`
-	MaxTurns      int    `json:"max_turns" doc:"Maximum reasoning turns per job."`
-	Concurrency   int    `json:"concurrency" doc:"Number of conversations the daemon serves at once; a non-positive value takes the default."`
-	PollSeconds   int    `json:"poll_seconds" doc:"Seconds between checks for waiting tasks; a non-positive value takes the default."`
-	CompactBytes  int    `json:"compact_bytes" doc:"Conversation size in bytes that triggers summarisation of older turns."`
-	RateTasks     bool   `json:"rate_tasks" doc:"Whether to rate the tools a job called after it ends."`
+	Schema           string `json:"$schema" doc:"The JSON Schema describing this file, for editors."`
+	Reason           string `json:"reason" default:"-" doc:"Reasoning action: any action meeting the reason contract. First start writes the login's kernel's llm/chat."`
+	ActionLookup     string `json:"action_lookup" default:"-" doc:"Action the agent uses to find tools: any action meeting the lookup contract. First start writes the login's kernel's lookup."`
+	DefaultBudget    int    `json:"default_budget" doc:"Spending budget per job, in base units, model calls included."`
+	MaxTurns         int    `json:"max_turns" doc:"Maximum reasoning turns per job."`
+	Concurrency      int    `json:"concurrency" doc:"Number of conversations the daemon serves at once; a non-positive value takes the default."`
+	PollSeconds      int    `json:"poll_seconds" doc:"Seconds between checks for waiting tasks; a non-positive value takes the default."`
+	CompactBytes     int    `json:"compact_bytes" doc:"Conversation size in bytes that triggers summarisation of older turns."`
+	RateTasks        bool   `json:"rate_tasks" doc:"Whether to rate the tools a job called after it ends."`
+	HeartbeatSeconds int    `json:"heartbeat_seconds" doc:"Seconds between heartbeats, each a job whose prompt is heartbeat.md; 0 turns them off."`
 
 	// Computed at resolution time from the login and $JUICE_HOME; never JSON.
 	Login       string `json:"-"`
 	Home        string `json:"-"`
 	PersonasDir string `json:"-"`
-	Principal   string `json:"-"` // the account's principal, user_id@kernel_key, set once verified
+	Principal   string `json:"-"` // the account's principal, user_id@kernel_address, set once verified
+	Heartbeat   string `json:"-"` // heartbeat.md, trimmed: the prompt of each heartbeat's job
 }
 
 // DefaultConfig is every setting's default, and the one place each is stated: the
@@ -147,6 +150,10 @@ func ResolveConfig(login string) (Config, error) {
 	}
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = def.Concurrency
+	}
+	beat := filepath.Join(cfg.Home, "heartbeat.md")
+	if cfg.Heartbeat = strings.TrimSpace(readFileOrEmpty(beat)); cfg.HeartbeatSeconds > 0 && cfg.Heartbeat == "" {
+		return cfg, fmt.Errorf("%s: heartbeat_seconds is set, but %s is missing or empty", path, beat)
 	}
 	return cfg, nil
 }
@@ -262,11 +269,12 @@ func (c Config) BindIdentity(id juice.Identity) error {
 	}
 	if held != id {
 		return fmt.Errorf("%s: this home belongs to principal %s on kernel %s, network %s, not principal %s on kernel %s, network %s",
-			path, held.Principal, held.PublicKey, held.Network, id.Principal, id.PublicKey, id.Network)
+			path, held.Principal, held.Address, held.Network, id.Principal, id.Address, id.Network)
 	}
 	return nil
 }
 
-// agentPath is agent.md, the one human-authored file: persona and knowledge,
-// read at every job start and never written by the daemon.
+// agentPath is agent.md, the human-authored persona and knowledge, read at
+// every job start and never written by the daemon (heartbeat.md, the other
+// human-authored file, is read once, by ResolveConfig).
 func (c Config) agentPath() string { return filepath.Join(c.Home, "agent.md") }

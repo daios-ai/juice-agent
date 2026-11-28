@@ -46,7 +46,7 @@ type Client struct {
 	handle       string
 	kernel       string // the name the kernel calls itself, the login's kernel half
 	principal    string // the account's principal id, as recorded by `juice auth login`
-	publicKey    string // the kernel's public key, as recorded by `juice kernel add`
+	address      string // the kernel's address, 0x…, as recorded by `juice kernel add`
 	network      string // the kernel's network fingerprint, as recorded by `juice kernel add`
 	reason       string // the reasoning affordance's address (reasonContract)
 	actionLookup string // the action-lookup affordance's address (actionLookupContract)
@@ -94,7 +94,7 @@ func New(login, home, reason, actionLookup string) (*Client, error) {
 	var records struct {
 		Kernels map[string]struct {
 			Endpoint    string `json:"endpoint"`
-			PublicKey   string `json:"public_key"`
+			Address     string `json:"blockchain_address"`
 			Fingerprint string `json:"world_fingerprint"`
 		} `json:"kernels"`
 	}
@@ -107,7 +107,7 @@ func New(login, home, reason, actionLookup string) (*Client, error) {
 	}
 	c := &Client{
 		login: login, handle: handle, kernel: kern, reason: reason, actionLookup: actionLookup,
-		publicKey: rec.PublicKey, network: rec.Fingerprint,
+		address: rec.Address, network: rec.Fingerprint,
 		base:     strings.TrimRight(rec.Endpoint, "/"),
 		credPath: filepath.Join(home, "client", "credentials", login+".json"),
 		hc:       &http.Client{Timeout: 3 * time.Minute},
@@ -640,7 +640,7 @@ func (c *Client) Rate(ctx context.Context, txID string, rating int, note string)
 }
 
 // Name is how a reply names a party or an action (API R3a): the address a person
-// reads and the kernel accepts back, and the principal, user_id@kernel_key[/name],
+// reads and the kernel accepts back, and the principal, user_id@kernel_address[/name],
 // which is stable under renames and is what the agent stores and compares.
 type Name struct {
 	Address   string `json:"address"`
@@ -663,28 +663,28 @@ func (c *Client) Me(ctx context.Context) (Self, error) {
 }
 
 // Identity is what the agent's durable state is keyed by (ecosystem standard §5):
-// the kernel's network fingerprint and public key, and the account's principal id.
+// the kernel's network fingerprint and address, and the account's principal id.
 type Identity struct {
 	Network   string `json:"network_fingerprint"`
-	PublicKey string `json:"public_key"`
+	Address   string `json:"blockchain_address"`
 	Principal string `json:"principal_id"`
 }
 
 // Verify checks that the kernel answering at the recorded endpoint reports the
-// recorded key and network (ecosystem standard §6), and that the session is the
+// recorded address and network (ecosystem standard §6), and that the session is the
 // account the login names: its address, and the principal id the credential file
 // records. It returns the identity so established and the account.
 func (c *Client) Verify(ctx context.Context) (Identity, Self, error) {
 	var h struct {
-		PublicKey string `json:"public_key"`
-		Network   string `json:"network_fingerprint"`
+		Address string `json:"blockchain_address"`
+		Network string `json:"network_fingerprint"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/health", nil, &h, ""); err != nil {
 		return Identity{}, Self{}, fmt.Errorf("read %s/health: %w", c.base, err)
 	}
-	if h.PublicKey != c.publicKey || h.Network != c.network {
-		return Identity{}, Self{}, fmt.Errorf("the kernel at %s reports key %s on network %s, not the recorded key %q on network %q: run juice kernel add <url>",
-			c.base, h.PublicKey, h.Network, c.publicKey, c.network)
+	if h.Address == "" || h.Address != c.address || h.Network != c.network {
+		return Identity{}, Self{}, fmt.Errorf("the kernel at %s reports address %q on network %s, not the recorded address %q on network %q: run juice kernel add <url>",
+			c.base, h.Address, h.Network, c.address, c.network)
 	}
 	self, err := c.Me(ctx)
 	if err != nil {
@@ -699,7 +699,7 @@ func (c *Client) Verify(ctx context.Context) (Identity, Self, error) {
 	if self.Address.Principal == "" {
 		return Identity{}, Self{}, fmt.Errorf("the kernel at %s names no principals: juice-agent needs kernel contract 0.18 or later", c.base)
 	}
-	return Identity{Network: h.Network, PublicKey: h.PublicKey, Principal: self.ID}, self, nil
+	return Identity{Network: h.Network, Address: h.Address, Principal: self.ID}, self, nil
 }
 
 // Task is a kernel task (D6) as GET /v1/tasks renders it: every party a Name.
