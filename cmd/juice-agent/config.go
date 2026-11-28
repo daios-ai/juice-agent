@@ -251,21 +251,35 @@ func (c Config) EnsureHome() error {
 // writes it, and every start refuses an identity other than the recorded one, so
 // a login reused for another account, or a kernel record re-pointed to another
 // kernel or network, never continues this home's conversations (ecosystem §5, §7).
+// A home 0.11.1 bound on a kernel named by its address recorded that kernel's
+// public key as "", having read a field such a kernel does not send: with the
+// same network and principal it is this home, and is bound to the address. A
+// principal id is minted by its kernel, so no other kernel's account has it.
 func (c Config) BindIdentity(id juice.Identity) error {
 	path := filepath.Join(c.Home, "identity.json")
-	b, err := json.MarshalIndent(id, "", "  ")
+	js, err := json.MarshalIndent(id, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := writeFile(path, append(b, '\n'), false); err != nil {
+	if err := writeFile(path, append(js, '\n'), false); err != nil {
 		return err
 	}
 	var held juice.Identity
-	if b, err = os.ReadFile(path); err == nil {
+	var v011 struct {
+		PublicKey *string `json:"public_key"`
+	}
+	b, err := os.ReadFile(path)
+	if err == nil {
 		err = json.Unmarshal(b, &held)
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &v011)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
+	}
+	if v011.PublicKey != nil && *v011.PublicKey == "" && held.Address == "" && held.Network == id.Network && held.Principal == id.Principal {
+		return writeFile(path, append(js, '\n'), true)
 	}
 	if held != id {
 		return fmt.Errorf("%s: this home belongs to principal %s on kernel %s, network %s, not principal %s on kernel %s, network %s",

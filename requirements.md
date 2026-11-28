@@ -1,6 +1,6 @@
 # Juice Agent Requirements
 
-Version: 0.12.0
+Version: 0.12.1
 Status: implementation requirements
 Codename: `juice-agent`
 Copyright (C) 2026 Pedro A. Ortega <pedro.ortega@gmail.com>
@@ -12,6 +12,11 @@ contract `juicedocs/requirements.md` and the ecosystem standard `juicedocs/ecosy
 A requirement here must violate neither. Citations use the kernel's own labels: *kernel §N* for a
 section, *kernel D/P/G/U N* for a design decision, protocol clause, guarantee, or user story, and
 *ecosystem §N* for the standard.
+
+Revision 0.12.1 continues a home that 0.11.1 bound on a kernel named by its address (§11): 0.11.1
+read the kernel's public key, which such a kernel does not send, and recorded it as `""`. With the
+same network fingerprint and principal id that home is this account's on this kernel, since a
+principal id is minted by its kernel, and it is bound to the kernel's address.
 
 Revision 0.12.0 adds the heartbeat (§10): with `heartbeat_seconds` set, the daemon starts a job from
 the text of `heartbeat.md` at that interval, so the agent carries out standing duties unasked. The
@@ -481,7 +486,10 @@ the daemon does not start, naming the file. The one-shot command never beats.
    start, before recovery or any persona is opened, refuses an identity other than the recorded one,
    naming both. A login reused for another account, or a kernel record re-pointed to another kernel
    or network, therefore never continues the home's conversations (ecosystem §7). A home made
-   before revision 0.11.0 is bound at its first start under this revision.
+   before revision 0.11.0 is bound at its first start under this revision. A home whose record
+   holds `public_key` as `""` and no address, as 0.11.1 wrote on a kernel named by its address, is
+   bound to the address when its network fingerprint and principal id are the kernel's and the
+   session's; one holding a public key belongs to a kernel that no longer exists and is refused.
 
 ### Filesystem layout (ecosystem §2)
 
@@ -765,7 +773,8 @@ affordances on the login's kernel and per-key overrides, `heartbeat_seconds` ref
 non-blank `heartbeat.md`, rejection of unknown and retired keys, home
 creation at mode 0700 with a blank `agent.md` and no config written, startup refusal of a
 missing session or a mismatched account, and the home's identity binding (written at first start,
-accepted again, refused for another principal or kernel address), and the heartbeat (a job per
+accepted again, refused for another principal or kernel address, a home recorded with an empty
+public key bound to the address for its own principal and network only), and the heartbeat (a job per
 interval from `heartbeat.md` in the persona `heartbeat` under the default budget, never two at once,
 ending when stopped). `juice` is tested against `httptest` kernels and a temporary
 `JUICE_HOME` holding client records, with affordance addresses that are not the kernel's natives:

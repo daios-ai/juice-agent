@@ -176,6 +176,38 @@ func TestSetupBindsTheHomeToItsIdentity(t *testing.T) {
 	}
 }
 
+// A home 0.11.1 bound on an address-named kernel recorded that kernel's key as
+// "": the same account on the same network is that home, bound again to the
+// address. A real key, another account or another network is still another home.
+func TestSetupBindsAgainAHomeRecordedWithAnEmptyKey(t *testing.T) {
+	root := setJuiceHome(t)
+	path := filepath.Join(root, "agents", "agent@k", "identity.json")
+	held := func(s string) {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, []byte(s), 0o600)
+	}
+	writeLogin(t, root, kernelServing(t, "agent@k", "u1", "0xADDR"), "u1", "0xADDR")
+	held(`{"network_fingerprint":"NET","public_key":"","principal_id":"u1"}`)
+	if _, _, _, err := setup(context.Background(), newLogger(), "agent@k"); err != nil {
+		t.Fatalf("a home recorded with an empty key: %v", err)
+	}
+	var id juice.Identity
+	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &id) != nil ||
+		id != (juice.Identity{Network: "NET", Address: "0xADDR", Principal: "u1"}) {
+		t.Fatalf("identity.json = %+v, %v", id, err)
+	}
+	for _, s := range []string{
+		`{"network_fingerprint":"NET","public_key":"A6cNHvNorZnpDVCUlumIjudATk9NNgN2v1IddpzwxN5G","principal_id":"u1"}`,
+		`{"network_fingerprint":"NET","public_key":"","principal_id":"u2"}`,
+		`{"network_fingerprint":"NET2","public_key":"","principal_id":"u1"}`,
+	} {
+		held(s)
+		if _, _, _, err := setup(context.Background(), newLogger(), "agent@k"); err == nil || !strings.Contains(err.Error(), "this home belongs to principal") {
+			t.Errorf("%s: err = %v, want refused", s, err)
+		}
+	}
+}
+
 func TestSetupWithoutSessionNamesTheLoginCommand(t *testing.T) {
 	root := setJuiceHome(t)
 	writeLogin(t, root, "http://127.0.0.1:1", "u1", "KEY")

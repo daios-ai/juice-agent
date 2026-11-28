@@ -30,7 +30,7 @@ matches the release's published checksum, installs it in `$JUICE_HOME/bin`, defa
 and adds the directory to your `PATH` in your shell profile. Options go after `sh -s --`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/daios-ai/juice-agent/main/install.sh | sh -s -- v0.12.0
+curl -fsSL https://raw.githubusercontent.com/daios-ai/juice-agent/main/install.sh | sh -s -- v0.12.1
 curl -fsSL https://raw.githubusercontent.com/daios-ai/juice-agent/main/install.sh | sh -s -- --no-modify-path
 ```
 
@@ -341,6 +341,11 @@ Logs include job, persona, action, and transaction identifiers where applicable.
 event reports how much earlier history a job loaded. Conversation files under `personas/` retain
 the local record; `juice tx list --as <login>` shows the kernel's record of calls, charges, and ratings.
 
+## Upgrading from 0.12.0
+
+An agent directory that 0.11.1 served on a kernel named by its address (`0x…`) is continued: 0.12.0
+refused it, and 0.12.1 records the kernel's address in its `identity.json` at the next start.
+
 ## Upgrading from 0.11.1
 
 The heartbeat is new and off by default; existing agents behave as before. Starting the daemon
@@ -348,8 +353,8 @@ adds nothing to `config.json`: add `heartbeat_seconds` yourself to turn it on.
 
 This version follows the kernel in identifying a kernel by its address (`0x…`) instead of a public
 key, and needs a kernel that does. Such a kernel is a new kernel with new accounts: run `juice
-kernel add <url>` and `juice auth login <login>` again, and move an agent directory made for the
-earlier kernel aside, since the daemon refuses to continue it. The kernel's built-in actions now
+kernel add <url>` and `juice auth login <login>` again, and move an agent directory made for a
+kernel named by its public key aside, since the daemon refuses to continue it. The kernel's built-in actions now
 have prices (searching for actions, for example), which each job pays from its budget.
 
 ## Upgrading from 0.11.0
@@ -419,7 +424,7 @@ Pushing a `v*` tag runs the release workflow, which builds the four platform arc
 `checksums.txt` and publishes them as the GitHub Release the installer downloads:
 
 ```sh
-git tag -a v0.12.0 -m v0.12.0 && git push origin v0.12.0
+git tag -a v0.12.1 -m v0.12.1 && git push origin v0.12.1
 ```
 
 ### Versions
